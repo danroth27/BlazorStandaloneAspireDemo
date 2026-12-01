@@ -42,36 +42,26 @@ graph TB
 
 ### Step 1: AppHost Registers the WASM App and Gateway
 
-The `Aspire.Hosting.Blazor` package provides `AddBlazorWasmProject` and `AddBlazorGateway` APIs. The AppHost declares the WASM app, its service dependencies, and the gateway:
+The `Aspire.Hosting.Blazor` package provides `AddBlazorWasmApp` and `AddDotnetProjectBlazorGateway` APIs. Like the Aspire 17 templates, the AppHost references projects by path with `AddDotnetProject` instead of using project references. The AppHost declares the WASM app, its service dependencies, and the gateway:
 
 ```csharp
 var builder = DistributedApplication.CreateBuilder(args);
 
-var apiService = builder.AddProject<Projects.BlazorStandalone_ApiService>("apiservice")
+var apiService = builder.AddDotnetProject("apiservice", "../BlazorStandalone.ApiService/BlazorStandalone.ApiService.csproj")
     .WithHttpHealthCheck("/health");
 
 // Register the WASM app — the resource name becomes the URL path prefix (e.g., /app/)
-var blazorApp = builder.AddBlazorWasmProject<Projects.BlazorStandalone>("app")
+var blazorApp = builder.AddBlazorWasmApp("app", "../BlazorStandalone/BlazorStandalone.csproj")
     .WithReference(apiService);
 
 // The Gateway serves WASM files and proxies API + OTLP traffic
-builder.AddBlazorGateway("gateway")
+builder.AddDotnetProjectBlazorGateway("gateway")
     .WithExternalHttpEndpoints()
-    .WithOtlpExporter()
+    .WithOtlpExporter(OtlpProtocol.HttpProtobuf)
     .WithBlazorClientApp(blazorApp);
 
 builder.Build().Run();
 ```
-
-> **Note on `WithOtlpExporter()`:** The official playground uses
-> `.WithOtlpExporter(OtlpProtocol.HttpProtobuf)`. In earlier versions of
-> `Aspire.Hosting.Blazor`, that protocol made the generated
-> `Gateway.cs` fail at startup with a circular `ILoggerFactory` dependency
-> (the gateway's own OTLP **log** exporter resolves an `IHttpClientFactory` that needs
-> `ILoggerFactory` while it is still being built). Using the default (gRPC) for the
-> gateway's **own** telemetry avoids the crash; **client** (browser) telemetry is
-> unaffected because it is proxied separately over HTTP/protobuf via `/app/_otlp/`.
-> See the "Versions & integration notes" section below.
 
 At startup, the hosting layer:
 1. Reads the WASM project's `staticwebassets.build.json` manifest to locate static files
@@ -126,16 +116,12 @@ export async function onRuntimeConfigLoaded(config) {
 
 This makes configuration available via `Environment.GetEnvironmentVariable()` in the WASM client.
 
-### Step 4: WASM Client Bridges Environment Variables into IConfiguration
+### Step 4: WASM Client Reads the Configuration
 
-Environment variables are available via `Environment.GetEnvironmentVariable()`, but **not** automatically in `IConfiguration`. Since Service Discovery reads from `IConfiguration`, we bridge this gap:
+In .NET 11, `WebAssemblyHostBuilder.CreateDefault` adds environment variables to `IConfiguration`, so service discovery sees the gateway-provided endpoints (`services__apiservice__https__0` → `services:apiservice:https:0`) without any extra setup:
 
 ```csharp
 var builder = WebAssemblyHostBuilder.CreateDefault(args);
-
-// Bridge environment variables into IConfiguration
-// Converts "services__weatherapi__https__0" → "services:weatherapi:https:0"
-builder.Configuration.AddEnvironmentVariables();
 
 // Add Aspire client service defaults (OpenTelemetry, service discovery, resilience)
 builder.AddBlazorClientServiceDefaults();
@@ -171,9 +157,7 @@ sequenceDiagram
 **Note:** As of .NET 11 ([dotnet/aspnetcore#63814](https://github.com/dotnet/aspnetcore/pull/63814)), `WebAssemblyHost` runs `IHostedService` implementations on startup. OpenTelemetry's `TelemetryHostedService` therefore initializes the tracer and meter providers automatically — no manual `GetService<MeterProvider>()` / `GetService<TracerProvider>()` call is required:
 
 ```csharp
-var host = builder.Build();
-
-await host.RunAsync();
+await builder.Build().RunAsync();
 ```
 
 > On .NET 10 (e.g. the Aspire `playground/BlazorStandalone` sample) WASM does **not** run hosted services, so those samples still force provider initialization manually.
@@ -183,16 +167,16 @@ await host.RunAsync();
 ```text
 BlazorStandalone/
 ├── BlazorStandalone.AppHost/                # Aspire orchestrator (net11.0)
-│   ├── AppHost.cs                               # AddBlazorWasmProject + AddBlazorGateway
+│   ├── AppHost.cs                               # AddBlazorWasmApp + AddDotnetProjectBlazorGateway
 │   └── Properties/launchSettings.json           # Dashboard gRPC + HTTP OTLP endpoints
 │
 ├── BlazorStandalone/                        # Standalone Blazor WASM client (net11.0)
-│   ├── Program.cs                               # AddEnvironmentVariables() + service discovery
+│   ├── Program.cs                               # AddBlazorClientServiceDefaults() + service discovery
 │   └── Pages/Weather.razor                      # Calls apiservice via IHttpClientFactory
 │
 ├── BlazorStandalone.ClientServiceDefaults/  # WASM-side telemetry + config (net11.0)
 │   │                                            # Generated by `dotnet new blazorwasm-servicedefaults`
-│   │                                            # (RC2 template logic; latest OpenTelemetry).
+│   │                                            # (.NET 11 template).
 │   ├── Extensions.cs                            # AddBlazorClientServiceDefaults()
 │   └── wwwroot/*.lib.module.js                  # JS initializer: fetches /_blazor/_configuration
 │
@@ -228,123 +212,32 @@ Stop the app with `aspire stop` when finished.
 
 ## Versions & integration notes
 
-This sample uses the official **Aspire 13.6** release with a **.NET 11 RC1** Blazor WebAssembly client. All projects target `net11.0`.
+This sample uses **Aspire 17.0** with a **.NET 11** Blazor WebAssembly client. All projects target `net11.0`, and all packages come from nuget.org.
 
-The Aspire CLI channel is `stable`, and all Aspire packages are available on nuget.org; no staging feed is required. The Blazor hosting integration included with the official 13.6 release is still preview-labeled, so its package reference retains the published preview suffix.
+Following the Aspire 17 templates, the AppHost is a regular `Microsoft.NET.Sdk` project that references `Aspire.Hosting.AppHost` and `Aspire.Hosting.Dotnet`, and it references other projects by path instead of with `ProjectReference` items. The Blazor hosting integration is still preview-labeled, so its package reference keeps the published preview suffix.
 
 | Package | Version | Source |
 |---------|---------|--------|
-| `Aspire.AppHost.Sdk` | `13.6.0` | nuget.org |
-| `Aspire.Hosting.Blazor` | `13.6.0-preview.1.26479.8` | nuget.org |
-| `Microsoft.AspNetCore.Components.WebAssembly` | `11.0.0-rc.1.26425.128` | nuget.org |
+| `Aspire.Hosting.AppHost` / `Aspire.Hosting.Dotnet` | `17.0.0` | nuget.org |
+| `Aspire.Hosting.Blazor` | `17.0.0-preview.1.26567.5` | nuget.org |
+| `Microsoft.AspNetCore.Components.WebAssembly` | `11.0.0` | nuget.org |
 | Client `OpenTelemetry.*` | `1.19.1` (exporter/hosting), `1.19.0` (instrumentation) | nuget.org |
 
-> The adjustments below were originally characterized against Preview 5; three were dropped and the remaining three document preview-era gaps. Recheck these gaps when upgrading the hosting integration.
+The **ClientServiceDefaults** project matches the `dotnet new blazorwasm-servicedefaults` template in the .NET 11 SDK, with one intentional behavior difference: a 5s metric export interval instead of the SDK default of 60s so client metrics appear on the dashboard while on stage.
 
-The **ClientServiceDefaults** project tracks the code in the `dotnet new blazorwasm-servicedefaults` template shipped in the RC2 SDK, with one intentional behavior difference: a 5s metric export interval instead of the SDK default of 60s so client metrics appear on the dashboard while on stage. The WebAssembly package references remain on the publicly available RC1 release. The RC2 template no longer needs `BackgroundExportHandler` or its custom Polly retry pipeline with the updated OpenTelemetry packages.
+### Remaining workaround
 
-Three minimal adjustments remain versus a naive scaffold. All are bridges for known preview-era
-gaps and can be reverted once the fixes ship publicly:
-
-1. **AppHost `launchSettings.json` adds `ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL`.** The
-   `aspire-starter` template only emits the gRPC OTLP endpoint, but WASM clients export via
-   HTTP/protobuf, so the gateway needs the dashboard's **HTTP** OTLP endpoint to proxy client
-   telemetry. `BlazorGatewayExtensions.ResolveHttpOtlpEndpointUrl` only reads this config key.
-   The post-fix resolver on `microsoft/aspire` `main` looks the dashboard's `otlp-http` endpoint
-   up from the application model instead, so the manual entry can be dropped once that ships.
-   _Still required on 13.4.6_ — verified by removing it and re-running: `/_blazor/_configuration`
-   drops `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_PROTOCOL`
-   entirely, leaving only the service-discovery URLs, so the client emits no telemetry at all.
-   _Tracking:_ [dotnet/aspnetcore#64574](https://github.com/dotnet/aspnetcore/issues/64574),
-   [microsoft/aspire#15691](https://github.com/microsoft/aspire/pull/15691) /
-   [#17384](https://github.com/microsoft/aspire/pull/17384).
-
-2. **Gateway self-export uses gRPC (`WithOtlpExporter()`), not `HttpProtobuf`.** Works around a
-   circular `ILoggerFactory` dependency that crashes the generated `Gateway.cs` (the gateway's own
-   `OtlpLogExporter` → `IHttpClientFactory` → `AddStandardResilienceHandler` Polly telemetry →
-   `ILoggerFactory` while it is still being built). Client telemetry is unaffected (proxied over
-   HTTP/protobuf). _Still required on 13.4.6_ — verified two ways: `Scripts/Gateway.cs` in
-   `Aspire.Hosting.Blazor` 13.4.6-preview is **byte-identical** to 13.4.5 (same SHA-256) and still
-   uses `WebApplication.CreateBuilder` + unconditional `AddServiceDefaults()`; and switching to
-   `.WithOtlpExporter(OtlpProtocol.HttpProtobuf)` makes the gateway resource exit immediately with
-   *"A circular dependency was detected for the service of type
-   'Microsoft.Extensions.Logging.ILoggerFactory'"*.
-
-   **Why the [#67048](https://github.com/dotnet/aspnetcore/pull/67048) gateway fix doesn't help
-   here:** there are currently *two forked gateway implementations*.
-   [#67048](https://github.com/dotnet/aspnetcore/pull/67048) reworked
-   `src/Components/Gateway/src/BlazorGateway.cs` (`CreateSlimBuilder` + `ConfigureOpenTelemetry`
-   gated on `options.Telemetry.Enabled`), which ships in the **`Microsoft.AspNetCore.Components.Gateway`**
-   package. But Aspire does not run that gateway. `Aspire.Hosting.Blazor` ships its own
-   [`Scripts/Gateway.cs.in`](https://github.com/microsoft/aspire/blob/main/src/Aspire.Hosting.Blazor/Scripts/Gateway.cs.in)
-   *source template* — a self-contained file-based app (`#:sdk` / `#:package` directives) that
-   hand-rolls its own `AddServiceDefaults`/`ConfigureOpenTelemetry` — which the AppHost writes to
-   disk and `dotnet run`s at startup. That copy never received the #67048 rework, and is still
-   unchanged on `microsoft/aspire` `main`.
-
-   _Tracking:_ the crash itself is
-   [microsoft/aspire#18272](https://github.com/microsoft/aspire/issues/18272) (open, no milestone),
-   which root-causes the same `ILoggerFactory` cycle. Unifying the two implementations — dropping
-   `Gateway.cs.in` in favor of the precompiled ASP.NET Core gateway — is tracked by
-   [dotnet/aspnetcore#67095](https://github.com/dotnet/aspnetcore/issues/67095) (open, milestone
-   **.NET 12 Planning**), which depends on
-   [#67094](https://github.com/dotnet/aspnetcore/issues/67094) publishing the gateway as a
-   redistributable artifact. So expect this workaround to be needed for the whole .NET 11 cycle.
-   Background: [dotnet/aspnetcore#67032](https://github.com/dotnet/aspnetcore/issues/67032).
-
-3. **`BlazorStandalone.csproj` enables WASM runtime diagnostics feature switches.** Blazor
-   WebAssembly trims diagnostics by default, so without these the client emits **no metrics and no
-   traces** (instruments become no-ops and `HttpClient` never creates `Activity` spans):
-
-   ```xml
-   <MetricsSupport>true</MetricsSupport>
-   <EventSourceSupport>true</EventSourceSupport>
-   <HttpActivityPropagationSupport>true</HttpActivityPropagationSupport>
-   ```
-
-   Preview 6 added a `BlazorWasmDiagnosticsEnabled` property intended to turn all three on by
-   default, which would have retired this workaround — but **it does not work in Preview 6**, for
-   two independent reasons found by inspecting the generated `runtimeconfig.json`:
-
-   - **Name mismatch.** `Microsoft.NET.Sdk.BlazorWebAssembly.Current.props` defaults
-     `BlazorWebAssemblyDiagnosticsEnabled` to `true`, but the three switch conditions on the very
-     next lines gate on `BlazorWasmDiagnosticsEnabled` (`Wasm` vs `WebAssembly`). The default
-     never fires. **Fixed after Preview 6** — see _Status_ below.
-   - **Evaluation order.** Those conditions are evaluated in `Sdk.props`, which is imported
-     *before* the project body, so setting either property name in a `.csproj` has no effect.
-     Only a global property (`-p:BlazorWasmDiagnosticsEnabled=true`) or `Directory.Build.props`
-     reaches them. **Still unfixed.**
-
-   Measured on a stock `dotnet new blazorwasm` app under Preview 6 — `Metrics`, `EventSource` and
-   `ActivityProp` are all `False` by default, `False` with either property set in the csproj, and
-   `True` only with `-p:` or with the individual switches set explicitly. So the explicit switches
-   stay. The separate `RuntimeHostConfigurationOption` for
-   `System.Net.Http.EnableActivityPropagation` **was removed** — `HttpActivityPropagationSupport`
-   already emits it.
-
-   _Status:_ the feature was added by
-   [dotnet/sdk#54824](https://github.com/dotnet/sdk/pull/54824) (2026-06-18) with the name
-   mismatch, and **the mismatch is already fixed** on `dotnet/sdk` `main` by
-   [#55447](https://github.com/dotnet/sdk/pull/55447) (merged 2026-07-24) — after Preview 6 was
-   cut, so it is not in any public preview yet. Once a preview with that fix ships, the three
-   switches here can be deleted (they'd become the default). Note that #55447's regression test
-   sets the property via `/p:`, so the evaluation-order limitation above is not covered by it: the
-   documented opt-out (`BlazorWebAssemblyDiagnosticsEnabled=false`) still won't work from a
-   `.csproj`, only from `Directory.Build.props` or the command line — tracked separately by
-   [dotnet/sdk#55489](https://github.com/dotnet/sdk/issues/55489).
-   Related: [dotnet/aspnetcore#64575](https://github.com/dotnet/aspnetcore/issues/64575).
+**AppHost `launchSettings.json` adds `ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL`.** The `aspire-starter` template only emits the gRPC OTLP endpoint, but WASM clients export via HTTP/protobuf, so the gateway needs the dashboard's **HTTP** OTLP endpoint to proxy client telemetry. _Still required on Aspire 17.0_ — verified by removing it and re-running: `/_blazor/_configuration` drops `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_PROTOCOL` entirely, leaving only the service-discovery URLs, so the client emits no telemetry at all. _Tracking:_ [dotnet/aspnetcore#64574](https://github.com/dotnet/aspnetcore/issues/64574), [microsoft/aspire#15691](https://github.com/microsoft/aspire/pull/15691) / [#17384](https://github.com/microsoft/aspire/pull/17384).
 
 ### Workarounds dropped after re-verification
 
-- **Explicit `v1/logs` / `v1/traces` / `v1/metrics` endpoints resolved against
-  `HostEnvironment.BaseAddress`** — no longer a divergence. This is exactly what the Preview 6
-  `blazorwasm-servicedefaults` template does out of the box, so the sample simply uses the
-  template.
-- **`NullLogger` shim in place of the app's `ILoggerFactory`** — removed when the template switched
-  to lazy logger resolution inside `BackgroundExportHandler`.
-- **`BackgroundExportHandler` and its custom Polly retry pipeline** — not needed with the OpenTelemetry packages in the RC2 service defaults template. The OTLP exporter now disables `IHttpClientFactory` integration on browser platforms by default, avoiding the sync-over-async deadlock tracked by [open-telemetry/opentelemetry-dotnet#7708](https://github.com/open-telemetry/opentelemetry-dotnet/issues/7708) without a template-level fire-and-forget handler. Verified end-to-end in Edge with the previous 1.19.0 packages: the app boots with no console errors, the Weather page loads 5 forecast rows through service discovery, all three OTLP endpoints (`v1/logs`, `v1/traces`, `v1/metrics`) return 200, and the dashboard shows the correlated `app` → `gateway` → `apiservice` trace.
+Each of these was removed after verifying the app end-to-end on .NET 11 and Aspire 17.0: the Weather page loads 5 forecast rows through service discovery with no console errors, all three OTLP endpoints (`v1/logs`, `v1/traces`, `v1/metrics`) return 200, and the dashboard shows the correlated `app` → `gateway` → `apiservice` trace.
 
-
+- **Gateway self-export over gRPC instead of HTTP/protobuf.** Earlier versions of the generated `Gateway.cs` crashed at startup with a circular `ILoggerFactory` dependency when the gateway exported its own telemetry over HTTP/protobuf ([microsoft/aspire#18272](https://github.com/microsoft/aspire/issues/18272), [dotnet/aspnetcore#67032](https://github.com/dotnet/aspnetcore/issues/67032)). With Aspire 17.0 the gateway uses `.WithOtlpExporter(OtlpProtocol.HttpProtobuf)`, matching the official playground, and starts healthy.
+- **Explicit WASM diagnostics feature switches** (`MetricsSupport`, `EventSourceSupport`, `HttpActivityPropagationSupport`). The .NET 11 SDK enables these by default for Blazor WebAssembly apps ([dotnet/sdk#54824](https://github.com/dotnet/sdk/pull/54824), [#55447](https://github.com/dotnet/sdk/pull/55447)), as confirmed in the generated `runtimeconfig.json`.
+- **`builder.Configuration.AddEnvironmentVariables()` and the `Microsoft.Extensions.Configuration.EnvironmentVariables` package reference.** `WebAssemblyHostBuilder.CreateDefault` now adds environment variables to `IConfiguration`, so service discovery resolves the gateway-provided endpoints without a manual bridge.
+- **The explicit `Microsoft.OpenApi` package reference in the API service.** `Microsoft.AspNetCore.OpenApi` 11.0.0 brings a newer compatible version transitively, matching the `webapi` template.
+- **Explicit `v1/logs` / `v1/traces` / `v1/metrics` endpoints, the `NullLogger` shim, and `BackgroundExportHandler`.** These earlier client workarounds are covered by the `blazorwasm-servicedefaults` template and the current OpenTelemetry packages.
 References:
 - Official sample: [`microsoft/aspire` · `playground/BlazorStandalone`](https://github.com/microsoft/aspire/tree/main/playground/BlazorStandalone)
 - WASM service defaults template epic: [`dotnet/aspnetcore#64574`](https://github.com/dotnet/aspnetcore/issues/64574)
@@ -369,6 +262,6 @@ so OpenTelemetry's providers start automatically and there's no manual `GetServi
 | **Config delivery** | DOM comment in rendered HTML | `/_blazor/_configuration` endpoint |
 | **JS initializer** | `beforeWebAssemblyStart` | `onRuntimeConfigLoaded` |
 | **Telemetry proxy** | Through server's `/_otlp/*` route | Through gateway's `/_otlp/*` route |
-| **Service discovery** | Works out of the box | Requires `AddEnvironmentVariables()` |
+| **Service discovery** | Works out of the box | Works out of the box (.NET 11 adds environment variables to `IConfiguration`) |
 | **Client discriminator** | `(client)` suffix on service name | Separate resource name (e.g., `app`) |
 | **CORS** | Not needed (same origin) | Not needed (gateway is same origin) |

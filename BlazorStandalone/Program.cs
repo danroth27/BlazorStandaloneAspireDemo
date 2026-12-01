@@ -7,11 +7,6 @@ var builder = WebAssemblyHostBuilder.CreateDefault(args);
 builder.RootComponents.Add<App>("#app");
 builder.RootComponents.Add<HeadOutlet>("head::after");
 
-// The gateway injects service endpoints and OTLP settings as environment variables
-// (via the ClientServiceDefaults JS initializer). Service discovery reads from
-// IConfiguration, so bridge those environment variables into configuration.
-builder.Configuration.AddEnvironmentVariables();
-
 // Add Aspire client service defaults (OpenTelemetry + service discovery).
 builder.AddBlazorClientServiceDefaults();
 
@@ -23,6 +18,4 @@ builder.Services.AddHttpClient("apiservice", client =>
     client.BaseAddress = new Uri("https+http://apiservice");
 });
 
-var host = builder.Build();
-
-await host.RunAsync();
+await builder.Build().RunAsync();

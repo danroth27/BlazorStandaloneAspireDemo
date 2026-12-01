@@ -1,23 +1,18 @@
-<Project Sdk="Aspire.AppHost.Sdk/13.6.0">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <IsAspireHost>true</IsAspireHost>
-    <AspireUseCliBundle>true</AspireUseCliBundle>
     <UserSecretsId>e0ef506e-f5c3-4687-9e01-056c93fcbda2</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The official Aspire 13.6 Blazor integration is still preview-labeled on nuget.org. -->
-    <PackageReference Include="Aspire.Hosting.Blazor" Version="13.6.0-preview.1.26479.8" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <ProjectReference Include="..\BlazorStandalone.ApiService\BlazorStandalone.ApiService.csproj" />
-    <ProjectReference Include="..\BlazorStandalone\BlazorStandalone.csproj" />
+    <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.0" />
+    <!-- The Aspire 17.0 Blazor integration is still preview-labeled on nuget.org. -->
+    <PackageReference Include="Aspire.Hosting.Blazor" Version="17.0.0-preview.1.26567.5" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.0" />
   </ItemGroup>
 
 </Project>

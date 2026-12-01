@@ -6,18 +6,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <OverrideHtmlAssetPlaceholders>true</OverrideHtmlAssetPlaceholders>
     <StaticWebAssetSpaFallbackEnabled>true</StaticWebAssetSpaFallbackEnabled>
-    <!-- Keep browser diagnostics explicitly enabled so metrics and traces are retained in
-         the trimmed WebAssembly runtime. -->
-    <MetricsSupport>true</MetricsSupport>
-    <EventSourceSupport>true</EventSourceSupport>
-    <HttpActivityPropagationSupport>true</HttpActivityPropagationSupport>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.0-rc.1.26425.128" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.Gateway" Version="11.0.0-rc.1.26425.128" PrivateAssets="all" />
-    <!-- Service discovery reads endpoints from IConfiguration; the gateway delivers them as env vars. -->
-    <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="11.0.0-rc.1.26425.128" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.Gateway" Version="11.0.0" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
